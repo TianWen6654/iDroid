@@ -23,16 +23,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # a page's date is its sources' last commit's
-      - uses: actions/configure-pages@v6
       - name: Build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,5 +38,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: build/site
+
+  deploy:
+    needs: build
+    if: (github.event.repository.fork != true || vars.ENABLE_PAGES_DEPLOY == 'true')
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v6
       - id: deployment
         uses: actions/deploy-pages@v5
