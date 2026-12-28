@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
@@ -446,6 +447,24 @@ uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
 #endif
   for (uint32_t y = 0; y < p.height; ++y) {
     const uint8_t* s = p.pixels + y * p.bytes_per_row;
+    if (p.bgr10xr) {
+      // Extended range: 384 is 0 and 894 is 1 (Metal's BGR10_XR), in the sRGB curve already.
+      static const auto kXr = [] {
+        std::array<uint8_t, 1024> t{};
+        for (int v = 0; v < 1024; ++v) t[v] = v <= 384 ? 0 : v >= 894 ? 255 : static_cast<uint8_t>(((v - 384) * 255 + 255) / 510);
+        return t;
+      }();
+      for (uint32_t x = 0; x < p.width; ++x, s += 4, d += 4) {
+        uint32_t px;
+        memcpy(&px, s, 4);
+        d[0] = kXr[(px >> 20) & 0x3ff];
+        d[1] = kXr[(px >> 10) & 0x3ff];
+        d[2] = kXr[px & 0x3ff];
+        d[3] = 0xff;
+        h0 = (h0 ^ px) * kPrime;
+      }
+      continue;
+    }
     if (p.rgba16f) {
       for (uint32_t x = 0; x < p.width; ++x, s += 8, d += 4) {
         __fp16 ch[4];
@@ -964,6 +983,8 @@ std::mutex g_wifi_fds_lock;
 int g_wifi_listener = -1;
 int g_wifi_client = -1;
 int g_wifi_wake = -1;
+pthread_t g_wifi_watcher{};
+bool g_wifi_watcher_valid = false;
 std::atomic<bool> g_wifi_stop{false};
 
 bool valid_wifi_report(const wifi::Report& r) {
@@ -1160,6 +1181,11 @@ void* wifi_main(void*) {
   }
   g_wifi_stop.store(true, std::memory_order_release);
   wifi::wake_cmd_watchers();
+  // Join the watcher before closing wake so it can never write to a reused descriptor.
+  if (g_wifi_watcher_valid) {
+    g_wifi_watcher_valid = false;
+    pthread_join(g_wifi_watcher, nullptr);
+  }
   std::lock_guard<std::mutex> hold(g_wifi_fds_lock);
   if (ls >= 0) close(ls);
   if (wake >= 0) close(wake);
@@ -1174,6 +1200,8 @@ int g_torch_listener = -1;
 int g_torch_client = -1;
 int g_torch_wake = -1;
 int g_torch_owner_pidfd = -1;
+pthread_t g_torch_watcher{};
+bool g_torch_watcher_valid = false;
 uint32_t g_torch_watch_start_gen = 0;
 std::atomic<bool> g_torch_stop{false};
 
@@ -1182,7 +1210,7 @@ void* torch_cmd_watch(void* arg) {
   const int wake = static_cast<int>(reinterpret_cast<intptr_t>(arg));
   auto* gen = torch::cmd_generation();
   uint32_t seen = g_torch_watch_start_gen;
-  if (torch::desired(nullptr, nullptr, nullptr)) {
+  if (!g_torch_stop.load(std::memory_order_acquire) && torch::desired(nullptr, nullptr, nullptr)) {
     const uint64_t one = 1;
     if (write(wake, &one, sizeof one) < 0 && errno == EBADF) return nullptr;
   }
@@ -1228,6 +1256,11 @@ void* torch_main(void*) {
   s.shutdown();
   g_torch_stop.store(true, std::memory_order_release);
   torch::wake_cmd_watchers();
+  // Join the watcher before closing wake so it can never write to a reused descriptor.
+  if (g_torch_watcher_valid) {
+    g_torch_watcher_valid = false;
+    pthread_join(g_torch_watcher, nullptr);
+  }
   std::lock_guard<std::mutex> hold(g_torch_fds_lock);
   close(s.ls);
   close(s.wake);
@@ -1768,6 +1801,9 @@ bool serve_wifi(const char* path) {
     return false;
   }
 
+  g_wifi_watcher = wt;
+  g_wifi_watcher_valid = true;
+
   pthread_t t;
   pthread_attr_t attr;
   pthread_attr_init(&attr);
@@ -1778,6 +1814,7 @@ bool serve_wifi(const char* path) {
     logf("ikernel: wifi link: cannot start listener: errno %d", err);
     g_wifi_stop.store(true, std::memory_order_release);
     wifi::wake_cmd_watchers();
+    g_wifi_watcher_valid = false;
     pthread_join(wt, nullptr);
     close(wake);
     close(fd);
@@ -1785,7 +1822,6 @@ bool serve_wifi(const char* path) {
     unlink(path);
     return false;
   }
-  pthread_detach(wt);
   return true;
 }
 
@@ -1797,6 +1833,7 @@ void wifi_after_fork(bool child) {
     if (g_wifi_listener >= 0) close(g_wifi_listener);
     if (g_wifi_wake >= 0) close(g_wifi_wake);
     g_wifi_client = g_wifi_listener = g_wifi_wake = -1;
+    g_wifi_watcher_valid = false;
   }
   g_wifi_fds_lock.unlock();
 }
@@ -1825,6 +1862,8 @@ bool serve_torch(const char* path) {
     unlink(path);
     return false;
   }
+  g_torch_watcher = wt;
+  g_torch_watcher_valid = true;
   pthread_t t;
   pthread_attr_t attr;
   pthread_attr_init(&attr);
@@ -1835,6 +1874,7 @@ bool serve_torch(const char* path) {
     logf("ikernel: torch link: cannot start listener: errno %d", err);
     g_torch_stop.store(true, std::memory_order_release);
     torch::wake_cmd_watchers();
+    g_torch_watcher_valid = false;
     pthread_join(wt, nullptr);
     close(wake);
     close(fd);
@@ -1843,7 +1883,6 @@ bool serve_torch(const char* path) {
     return false;
   }
   torch::set_bridge_enabled();
-  pthread_detach(wt);
   return true;
 }
 
@@ -2006,6 +2045,7 @@ void torch_after_fork(bool child) {
     if (g_torch_wake >= 0) close(g_torch_wake);
     if (g_torch_owner_pidfd >= 0) close(g_torch_owner_pidfd);
     g_torch_client = g_torch_listener = g_torch_wake = g_torch_owner_pidfd = -1;
+    g_torch_watcher_valid = false;
   }
   g_torch_fds_lock.unlock();
 }
@@ -2263,6 +2303,29 @@ void cursor_pos(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t panel_w, 
     pthread_cond_broadcast(&g_cond);
   }
   pthread_mutex_unlock(&g_lock);
+}
+
+bool is_internal_fd(int fd) {
+  if (fd < 0) return false;
+  {
+    std::lock_guard<std::mutex> hold(g_battery_fds_lock);
+    if (fd == g_battery_listener || fd == g_battery_client) return true;
+  }
+  {
+    std::lock_guard<std::mutex> hold(g_wifi_fds_lock);
+    if (fd == g_wifi_listener || fd == g_wifi_client || fd == g_wifi_wake) return true;
+  }
+  {
+    std::lock_guard<std::mutex> hold(g_torch_fds_lock);
+    if (fd == g_torch_listener || fd == g_torch_client || fd == g_torch_wake ||
+        fd == g_torch_owner_pidfd)
+      return true;
+  }
+  {
+    std::lock_guard<std::mutex> hold(g_volume_fds_lock);
+    if (fd == g_volume_listener) return true;
+  }
+  return false;
 }
 
 }  // namespace idroid::hostlink

@@ -25,7 +25,8 @@
 //     whatever the last frame was; the rate, in Hz, is how often iOS draws at most, which
 //     is what the client's screen should refresh at: 0 from a server that does not say);
 //   a motion sensor's rate: u32 'IDSR', u32 sensor (1 accelerometer, 2 gyro, 3 magnetometer,
-//     4 device motion, 5 orientation, 6 ambient light, 7 compass device motion, 8 location), u32 microseconds
+//     4 device motion, 5 orientation, 6 ambient light, 7 compass device motion,
+//     8 location: 0 off, 1 balanced, 2 high accuracy), u32 microseconds
 //     between the samples iOS wants of it, 0: none (sensor off), u32 0. Sent when it changes and,
 //     for the sensors that are on, to a client that connects.
 //   a hardware cursor image: u32 'IDCB', u32 width, u32 height, u32 sequence, then
@@ -284,6 +285,7 @@ struct Picture {
   uint32_t width, height;
   uint64_t bytes_per_row;
   bool rgba16f;
+  bool bgr10xr = false;  // 10-bit extended-range BGR in 32 bits (MTLPixelFormatBGR10_XR)
 };
 inline constexpr int kMaxFps = 60;
 // Nominal-deadline scanout pacer: advances `next_scan_us` by the full refresh period while
@@ -343,5 +345,6 @@ extern const char* g_volume_socket;
 int volume_open(bool cloexec);
 void volume_before_fork();
 void volume_after_fork(bool child);
+bool is_internal_fd(int fd);
 
 }  // namespace idroid::hostlink
