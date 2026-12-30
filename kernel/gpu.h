@@ -72,6 +72,9 @@ bool handle_pool_write_fault(int sig, int si_code, uint64_t pc, uint64_t addr);
 bool prepare_write(uint64_t addr, uint64_t len);
 // Whether every byte in [lo, hi) lies in an active, logically writable Shared pool watch block.
 bool is_watched_writable(uint64_t lo, uint64_t hi);
+// The first byte of [lo, hi) in a page that is write-protected or about to be; hi if none is.
+// Changes nothing.
+uint64_t first_protected(uint64_t lo, uint64_t hi);
 // Invalidates GPU pool watch tracking when the guest changes protections or unmaps a range.
 void on_protect(uint64_t addr, uint64_t len, int new_prot);
 void on_unmap(uint64_t addr, uint64_t len);
@@ -87,11 +90,11 @@ int32_t trap(uint32_t type, uint32_t index, const uint64_t* args);
 
 // ---- shared events across processes (with a host) ------------------------------------------------
 //
-// reims-vgpu's kext hands a process's shared event to another through a port: a connection of
-// type 'RGSE' on the accelerator, which the process that opened it makes name its event
-// (selector 10) and of which any process that holds it makes an event of its own (selector
-// 11). Here the port is a kernel object every process reads the same, its datum
-// kEventPortTag | the name the host gave it (kernel/gpu_link.h).
+// The Metal bundle uses an IOSurface as the event's token. The surface holds the host's
+// name (kernel/gpu_link.h) until its last reference, including any Mach ports, goes away.
+// Older bundles use a connection of type 'RGSE' whose datum is kEventPortTag | the name.
+// These two selectors are the old connection's export and import calls.
+inline constexpr uint32_t kEventExport = 10, kEventImport = 11;
 inline constexpr uint32_t kEventClient = 0x52475345;
 inline constexpr uint64_t kEventPortTag = 1ull << 63;
 

@@ -302,6 +302,9 @@ trap::Sys getppid();
 // The process that answers for this one (libquarantine's responsible process): the one its
 // parent answers to, or itself where launchd started it or that one is gone. 0: no such process.
 int32_t responsible_of(int32_t pid);
+// Has `responsible` answer for pid from now on (0 or pid: itself). false, and nothing changed:
+// one of the two is no live process.
+bool set_responsible(int32_t pid, int32_t responsible);
 // The canonical guest path of a process's executable (false: no such process).
 bool path_of(int32_t pid, char* out, size_t cap);
 // The executable's path (as path_of) and the arguments of the process's exec (the first
@@ -400,6 +403,7 @@ struct SwapPressurePolicy {
   int keep_suspended_apps = -1;     // -1: do not shed user apps; >=0: keep N most-recent LRU
   int keep_suspended_helpers = -1;  // -1: do not shed helper .apps; >=0: keep N most-recent LRU
   int64_t min_suspended_ns = 0;     // minimum continuous suspension age before shedding an app
+  bool expedite_idle_exit = false;  // shorten only the clean idle-exit window on a crowded guest
   bool shed_idle_daemons = false;   // shed clean non-core idle daemons even above severe_pct
   int early_appex_limit = 16;       // tighter cap on early-shed extensions under swap/background pressure
   int swap_budget = 0;              // per-tick cap for swap/background shedding
@@ -423,6 +427,9 @@ bool is_sheddable_suspended_helper_app(const char* path, bool held, int64_t held
 // RunningBoard priority assertion or elevated inactive band.
 bool is_early_shed_idle_daemon(const char* path, const DirtyState& dirty, int64_t now_ns,
                                const MemoryStatus& memstat = {});
+// Physical RAM threshold (6.5 GiB) at or below which Jetsam and proactive idle-exit use tighter
+// low-RAM policies (matching Gpu.java and metal2vulkan PoolSizing for 4 GB and 6 GB Android phones).
+inline constexpr long kLowRamTotalKb = 13L * 512 * 1024;
 // Proactive XNU-style idle-exit policy for daemons and restartable extensions that opted into
 // PROC_DIRTY_ALLOWS_IDLE_EXIT (DirtyState::kIdleExit): reaps clean, long-idle processes even
 // before host memory drops to severe levels, keeping resident process count and ZRAM growth
@@ -432,7 +439,8 @@ struct IdleExitPolicy {
   int budget = 0;           // per-tick cap, independent of orig_budget and swap_budget
 };
 IdleExitPolicy idle_exit_policy(int64_t uptime_ns, int64_t hidden_for_ns, int live_procs,
-                                bool is_mac);
+                                bool is_mac, long total_kb = 0);
+int effective_idle_exit_budget(const IdleExitPolicy& iep, const SwapPressurePolicy& sp);
 bool is_reapable_idle_exit(const char* path, const DirtyState& dirty, const MemoryStatus& memstat,
                            int64_t now_ns, int64_t min_idle_ns, bool allow_early_appex = true);
 // True when a RunningBoard-managed .appex extension (which does not use DirtyState::kIdleExit)
@@ -526,6 +534,9 @@ DiskIO disk_io(int host_pid);
 // Track the process-wide virtual working directory in the shared process table for cross-process queries.
 void set_cwd(const char* guest_cwd);
 bool cwd_of(int32_t pid, char* out, size_t cap);
+void set_root();
+void sync_root();
+bool root_of(int32_t pid, char* out, size_t cap);
 
 bool coalition_of_pid(int32_t pid, uint64_t (&ids)[2]);
 struct CoalitionEntry {

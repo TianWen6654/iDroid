@@ -30,7 +30,7 @@
     <string name="device_kernel_bad_pac">Не найдено ядро с требуемыми функциями PAC.</string>
     <string name="device_memory">Память</string>
     <string name="device_memory_supported">%1$s поддерживается. Рекомендуется 8 ГБ.</string>
-    <string name="device_memory_experimental">Поддержка %1$s экспериментальная. Включите расширение памяти, если доступно. Android может остановить iOS при нехватке памяти.</string>
+    <string name="device_memory_bad">%1$s: требуется не менее 6 ГБ. С меньшим объёмом памяти iOS не запустится.</string>
     <string name="device_memory_low">%1$s: рекомендуется 8 ГБ. iOS может работать медленно, или Android её остановит.</string>
     <string name="device_storage">Свободное место</string>
     <string name="device_storage_ok">%1$s свободно</string>
@@ -95,6 +95,7 @@
     <string name="firmware_speed">%1$s/с · осталось около %2$s</string>
     <string name="firmware_connecting">Подключение к Apple…</string>
     <string name="firmware_waiting">Соединение потеряно. Повтор через %1$d с…</string>
+    <string name="firmware_waiting_wifi">Ожидание Wi-Fi: это соединение лимитированное. Чтобы всё же использовать его, нажмите «Пауза», затем «%1$s».</string>
     <string name="firmware_verifying">Проверка загрузки…</string>
     <string name="firmware_paused">Приостановлено</string>
     <string name="firmware_cancel">Отменить загрузку</string>
